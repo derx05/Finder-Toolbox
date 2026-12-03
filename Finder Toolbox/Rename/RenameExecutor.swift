@@ -134,7 +134,10 @@ actor RenameExecutor {
             let isDir: Bool
         }
         var crossFolderItems: [CrossItem] = []
-        var claimedInTarget: Set<String> = []
+        // Names already handed out, per destination folder. Usually there is
+        // only the drop target, but a folder dropped onto itself is renamed
+        // in its parent instead (see `DropPathRelation`).
+        var claimedByFolder: [String: Set<String>] = [:]
         var outcomes: [RenameOutcome] = []
         var undoActions: [BatchAction] = []
         var droppedPdfDecisions: [PdfPendingDecision] = []
@@ -146,6 +149,23 @@ actor RenameExecutor {
 
         for url in urls {
             let isDir = isDirectory(url)
+
+            // Column view moves a Finder window's target to the selected
+            // folder, so the overlay can name a folder that is itself being
+            // dragged. Dropping a folder on itself means "rename it where it
+            // is"; dropping it into one of its own descendants is refused
+            // outright — it can't succeed, and on network volumes the move
+            // fallback used to delete the folder trying.
+            let destinationFolder: URL
+            switch DropPathRelation.of(url, droppedOn: targetFolder) {
+            case .isTarget:
+                destinationFolder = url.deletingLastPathComponent()
+            case .containsTarget:
+                outcomes.append(.failed(url, error: "A folder can’t be moved into a folder inside itself."))
+                continue
+            case .unrelated:
+                destinationFolder = targetFolder
+            }
 
             // Pick the destination leaf name. Folders aren't renamed when
             // the scope is `.filesOnly`; everything else gets the same
@@ -162,12 +182,13 @@ actor RenameExecutor {
             // collision check — otherwise an item whose canonical form
             // equals its current name would collide with itself and the
             // resolver would bump the result to "name 2".
-            let inSameFolder = url.deletingLastPathComponent().path == targetFolder.path
+            let inSameFolder = url.deletingLastPathComponent().path == destinationFolder.path
             let ignoreSelf: String? = (operation == .move && inSameFolder) ? url.lastPathComponent : nil
+            let claimedKey = destinationFolder.path
             let resolved = resolveConflict(
                 target: desiredName,
-                in: targetFolder,
-                claimedNames: claimedInTarget,
+                in: destinationFolder,
+                claimedNames: claimedByFolder[claimedKey, default: []],
                 ignoringExistingName: ignoreSelf
             )
 
@@ -181,19 +202,19 @@ actor RenameExecutor {
                 continue
             }
 
-            claimedInTarget.insert(resolved)
+            claimedByFolder[claimedKey, default: []].insert(resolved)
             if operation == .move, inSameFolder {
                 sameFolderRenames.append((from: url, to: resolved, originalName: url.lastPathComponent))
             } else {
                 crossFolderItems.append(CrossItem(
-                    source: url, targetFolder: targetFolder,
+                    source: url, targetFolder: destinationFolder,
                     newName: resolved, isDir: isDir
                 ))
             }
 
             if isDir, folderMode == .recursive {
                 recursiveFolderDestinations.append(
-                    targetFolder.appendingPathComponent(resolved)
+                    destinationFolder.appendingPathComponent(resolved)
                 )
             }
         }

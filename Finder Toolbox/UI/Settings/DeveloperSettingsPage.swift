@@ -6,8 +6,9 @@ struct DeveloperSettingsPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                NotchFeedbackSection()
+                DiagnosticLogSection()
                 DropDiagnosticsSection()
+                NotchFeedbackSection()
             }
             .padding(20)
         }
@@ -161,13 +162,14 @@ private struct NotchFeedbackSection: View {
     }
 }
 
-// MARK: - Drop Diagnostics section
+// MARK: - Diagnostic Log section
 
-private struct DropDiagnosticsSection: View {
+/// App-wide log: drop targets, renames, Finder bridge, login item, Mail.
+/// Not drop-specific — every `DebugLog.log` call lands here when on.
+private struct DiagnosticLogSection: View {
     @State private var isExpanded: Bool = false
 
-    @AppStorage(DefaultsKeys.dropTargetsDebugLog) private var loggingEnabled: Bool = false
-    @AppStorage(DefaultsKeys.showDropDebugPopups) private var popupsEnabled: Bool = false
+    @AppStorage(DefaultsKeys.diagnosticLog) private var loggingEnabled: Bool = false
 
     @ObservedObject private var debugLog = DebugLog.shared
     @State private var levelFilter: LevelFilter = .all
@@ -175,46 +177,18 @@ private struct DropDiagnosticsSection: View {
 
     var body: some View {
         DevCard(
-            title: "Drop Target Diagnostics",
-            subtitle: "Capture per-drop logs and result toasts to diagnose missed or misrouted drops.",
+            title: "Diagnostic Log",
+            subtitle: "Record what the app does (drops, renames, Finder operations, login item) to copy or save when reporting a problem.",
             isExpanded: $isExpanded
         ) {
             VStack(alignment: .leading, spacing: 14) {
-                togglesGroup
+                DevToggleRow(
+                    title: "Capture diagnostic log",
+                    detail: "Keep the most recent 500 entries in memory so they can be viewed, copied, or saved below. The system log (OSLog) always records them, whether this is on or off.",
+                    isOn: $loggingEnabled
+                )
                 logGroup
             }
-        }
-    }
-
-    private var togglesGroup: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            toggleRow(
-                title: "Capture drop-target log",
-                detail: "Record drag-start, overlay drop, and rename outcomes into an in-memory ring buffer (max 500 entries). OSLog always captures regardless of this toggle.",
-                isOn: $loggingEnabled
-            )
-            Divider().padding(.vertical, 2)
-            toggleRow(
-                title: "Show debug popup after each drop",
-                detail: "Auto-dismissing toast after every drop showing target folder, operation, and per-file outcome.",
-                isOn: $popupsEnabled
-            )
-        }
-    }
-
-    private func toggleRow(title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 12)
-            Toggle("", isOn: isOn)
-                .toggleStyle(.switch)
-                .labelsHidden()
         }
     }
 
@@ -357,6 +331,50 @@ private struct DropDiagnosticsSection: View {
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
+}
+
+// MARK: - Drop Diagnostics section
+
+private struct DropDiagnosticsSection: View {
+    @State private var isExpanded: Bool = false
+
+    @AppStorage(DefaultsKeys.showDropDebugPopups) private var popupsEnabled: Bool = false
+
+    var body: some View {
+        DevCard(
+            title: "Drop Target Diagnostics",
+            subtitle: "Show the outcome of every drop to diagnose missed or misrouted drops.",
+            isExpanded: $isExpanded
+        ) {
+            DevToggleRow(
+                title: "Show debug popup after each drop",
+                detail: "Auto-dismissing toast after every drop showing target folder, operation, and per-file outcome.",
+                isOn: $popupsEnabled
+            )
+        }
+    }
+}
+
+private struct DevToggleRow: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: $isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+        }
+    }
 }
 
 private enum LevelFilter: CaseIterable, Hashable {

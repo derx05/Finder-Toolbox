@@ -2,8 +2,8 @@ import Foundation
 import OSLog
 import Combine
 
-/// In-app ring buffer for drop-target debugging. Captures the last
-/// `maxEntries` log entries when `DefaultsKeys.dropTargetsDebugLog` is on,
+/// App-wide in-app diagnostic log. Captures the last `maxEntries` log
+/// entries when `DefaultsKeys.diagnosticLog` is on,
 /// and always mirrors to OSLog regardless of the toggle. The ring buffer
 /// is what `DeveloperSettingsPage` displays; OSLog mirroring keeps
 /// `log show --predicate 'subsystem == "danielammann.Finder-Toolbox"'`
@@ -43,7 +43,7 @@ final class DebugLog: ObservableObject {
         case .warning: osLog.notice("\(message, privacy: .public)")
         case .error:   osLog.error("\(message, privacy: .public)")
         }
-        guard UserDefaults.standard.bool(forKey: DefaultsKeys.dropTargetsDebugLog) else { return }
+        guard UserDefaults.standard.bool(forKey: DefaultsKeys.diagnosticLog) else { return }
         let entry = Entry(timestamp: Date(), level: level, category: category, message: message)
         Task { @MainActor in shared.append(entry) }
     }
