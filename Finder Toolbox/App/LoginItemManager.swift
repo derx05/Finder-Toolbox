@@ -12,7 +12,6 @@ final class LoginItemManager: ObservableObject {
     static let shared = LoginItemManager()
 
     private let service = SMAppService.mainApp
-    private let log = Logger(subsystem: "danielammann.Finder-Toolbox", category: "LoginItem")
 
     @Published private(set) var status: SMAppService.Status
     @Published var lastError: String?
@@ -53,9 +52,34 @@ final class LoginItemManager: ObservableObject {
             }
             lastError = nil
         } catch {
-            log.error("Login item toggle failed: \(error.localizedDescription, privacy: .public)")
-            lastError = error.localizedDescription
+            DebugLog.log("login-item", "toggle to \(enabled) failed: \(error) — app at \(Bundle.main.bundlePath)", level: .error)
+            lastError = Self.message(for: error)
         }
         status = service.status
+        DebugLog.log("login-item", "toggle to \(enabled) → status \(Self.describe(status)) — app at \(Bundle.main.bundlePath)")
+    }
+
+    /// Turns the framework's terse errors into an instruction. The only
+    /// case worth special wording is "no such app/bundle", which in
+    /// practice means macOS resolved the bundle ID to a different copy.
+    private static func message(for error: Error) -> String {
+        let ns = error as NSError
+        if ns.code == Int(kSMErrorInvalidSignature) {
+            return "macOS rejected this copy's signature. Reinstall Finder Toolbox from the latest DMG."
+        }
+        if ns.code == Int(kSMErrorJobNotFound) {
+            return "macOS couldn't find this copy of Finder Toolbox. If other copies exist (old DMGs, a Downloads copy, a build folder), delete them, keep the one in Applications, and try again."
+        }
+        return error.localizedDescription
+    }
+
+    private static func describe(_ status: SMAppService.Status) -> String {
+        switch status {
+        case .notRegistered:    "notRegistered"
+        case .enabled:          "enabled"
+        case .requiresApproval: "requiresApproval"
+        case .notFound:         "notFound"
+        @unknown default:       "unknown(\(status.rawValue))"
+        }
     }
 }

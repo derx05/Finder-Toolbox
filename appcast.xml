@@ -30,6 +30,30 @@
         -->
 
         <item>
+            <title>Finder Toolbox 0.2.5-beta.1</title>
+            <sparkle:version>2026.12.03.01</sparkle:version>
+            <sparkle:shortVersionString>0.2.5-beta.1</sparkle:shortVersionString>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+                <p>Data-safety fix for folder drops. Recommended for everyone using drop targets on network shares.</p>
+                <ul>
+                    <li>Drop targets: dropping a folder onto a target inside itself (easy in Finder's column view, where the target is the selected folder) could delete the folder on a network share — it ended up in the server's recycle bin. Such drops are now refused up front, before any questions, and nothing is touched.</li>
+                    <li>Drop targets: dropping a folder onto its own target now simply renames it in place.</li>
+                    <li>Drop targets: when a folder move to a network share needs the fallback path, the folder is copied in full and checked before the original is removed. A failed or incomplete copy leaves the original untouched.</li>
+                    <li>Error messages are clearer: no more ✗ markers, the item and the action are named in the title, and a missing item is no longer misreported as a Full Disk Access problem.</li>
+                    <li>Start at Login could not be turned on for some installs, with a misleading "move into Applications" hint even when the app was already there. The toggle now works and shows the real reason if macOS refuses.</li>
+                    <li>Settings → Developer: the log is now a general "Diagnostic Log" covering drops, renames, Finder operations and the login item.</li>
+                </ul>
+            ]]></description>
+            <pubDate>Thu, 03 Dec 2026 12:00:00 +0000</pubDate>
+            <enclosure
+                url="https://github.com/derx05/Finder-Toolbox/releases/download/v0.2.5-beta.1/FinderToolbox-0.2.5-beta.1-2026.12.03.01.zip"
+                sparkle:edSignature="ZKndp/LO1MsXEMyJ46bk1eqj8CYNo2G64ec7XiaRFnZGVViv2nIIbThKFWsjqQGtX4DrwOJqL6RoAFriYaYKCQ==" length="4114186"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Finder Toolbox 0.2.4-beta.1</title>
             <sparkle:version>2026.09.22.01</sparkle:version>
             <sparkle:shortVersionString>0.2.4-beta.1</sparkle:shortVersionString>

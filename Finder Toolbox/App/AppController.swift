@@ -242,6 +242,13 @@ final class AppController: ObservableObject {
 
         progressTask.cancel()
 
+        DebugLog.log("rename",
+                     "hotkey batch done — renamed=\(summary.renamedCount) skipped=\(summary.skipped.count) failed=\(summary.failed.count)",
+                     level: summary.failed.isEmpty ? .info : .error)
+        for (url, err) in summary.failed {
+            DebugLog.log("rename", "  failed: \(url.path) — \(err)", level: .error)
+        }
+
         if PermissionsManager.shared.finderAutomationStatus == .denied {
             NotchFeedbackController.shared.dismiss()
             SummaryDialog.showPermissionDenied()
@@ -341,6 +348,19 @@ final class AppController: ObservableObject {
             return .failed
         }
 
+        // A folder dropped into one of its own subfolders can never
+        // succeed (column view makes this easy: the overlay names the
+        // selected folder, which can sit inside the dragged one). Refuse
+        // before the folder-mode questions below — asking how to rename a
+        // drop that won't happen is pointless.
+        if let blocked = urls.first(where: { DropPathRelation.of($0, droppedOn: targetFolder) == .containsTarget }) {
+            DebugLog.log("perform-drop",
+                         "refused — \(blocked.path) contains target \(targetFolder.path)",
+                         level: .warning)
+            SummaryDialog.showFolderIntoItself(folder: blocked, target: targetFolder)
+            return .cancelled
+        }
+
         // Resolve folder-mode + folder-scope from the file-renamer prefs
         // when the drop contains any folders. Same prefs and same "ask"
         // dialogs the hotkey path uses, so dropping a folder behaves the
@@ -430,7 +450,7 @@ final class AppController: ObservableObject {
 
         lastBatch = dropResult.undoActions
 
-        SummaryDialog.showIfNeeded(summary)
+        SummaryDialog.showIfNeeded(summary, action: operation == .copy ? .copy : .move)
         return .completed(hadFailures: !summary.failed.isEmpty)
     }
 
@@ -445,7 +465,7 @@ final class AppController: ObservableObject {
         let actions = lastBatch
         lastBatch = []
         let summary = await executor.reverseLastBatch(actions)
-        SummaryDialog.showIfNeeded(summary)
+        SummaryDialog.showIfNeeded(summary, action: .undo)
     }
 
     // MARK: - Private
