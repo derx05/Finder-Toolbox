@@ -161,7 +161,7 @@ actor RenameExecutor {
             case .isTarget:
                 destinationFolder = url.deletingLastPathComponent()
             case .containsTarget:
-                outcomes.append(.failed(url, error: "Can't move “\(url.lastPathComponent)” into a folder inside itself."))
+                outcomes.append(.failed(url, error: "A folder can’t be moved into a folder inside itself."))
                 continue
             case .unrelated:
                 destinationFolder = targetFolder
