@@ -242,6 +242,13 @@ final class AppController: ObservableObject {
 
         progressTask.cancel()
 
+        DebugLog.log("rename",
+                     "hotkey batch done — renamed=\(summary.renamedCount) skipped=\(summary.skipped.count) failed=\(summary.failed.count)",
+                     level: summary.failed.isEmpty ? .info : .error)
+        for (url, err) in summary.failed {
+            DebugLog.log("rename", "  failed: \(url.path) — \(err)", level: .error)
+        }
+
         if PermissionsManager.shared.finderAutomationStatus == .denied {
             NotchFeedbackController.shared.dismiss()
             SummaryDialog.showPermissionDenied()

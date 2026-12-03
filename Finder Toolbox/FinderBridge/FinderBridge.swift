@@ -85,6 +85,12 @@ actor FinderBridge {
                 // rather than retrying.
                 return .renamed(from: rename.from, to: toURL)
             }
+            if !originalExists {
+                // Retrying would make Finder answer -10000, which
+                // `runScript` reports as a missing Full Disk Access grant.
+                // Say what actually happened instead.
+                return .failed(rename.from, error: "The item is no longer at \(rename.from.path).")
+            }
 
             do {
                 try renameSingle(from: rename.from, to: rename.to)
@@ -260,7 +266,7 @@ actor FinderBridge {
                 try crossVolumeCopy(from: item.source, to: intermediate)
                 copied.append(Copied(originalSource: item.source, intermediate: intermediate, finalName: item.newName))
             } catch {
-                log.error("cross-volume copy failed src=\(item.source.path, privacy: .public) dst=\(intermediate.path, privacy: .public) err=\(String(describing: error), privacy: .public)")
+                DebugLog.log("finder-bridge", "cross-volume copy failed src=\(item.source.path) dst=\(intermediate.path) err=\(String(describing: error))", level: .error)
                 outcomes.append(.failed(item.source, error: friendlyError(error)))
             }
         }
@@ -290,11 +296,19 @@ actor FinderBridge {
     /// Cross-volume copy with the same SMB-strict fallback ladder as
     /// `crossVolumeMove`, minus the source removal at the end.
     private func crossVolumeCopy(from source: URL, to destination: URL) throws {
+        try refuseMoveIntoItself(source: source, destination: destination)
         do {
             try FileManager.default.copyItem(at: source, to: destination)
             return
         } catch {
-            log.info("copyItem failed, retrying with copyfile: \(String(describing: error), privacy: .public)")
+            DebugLog.log("finder-bridge", "copyItem failed for \(source.lastPathComponent), trying fallback: \(String(describing: error))", level: .warning)
+        }
+
+        // The fallbacks below copy a single file. Given a folder they'd
+        // produce an empty folder and report success — fail instead.
+        if isDirectory(source) {
+            try? FileManager.default.removeItem(at: destination)
+            throw folderTransferError("copy", source)
         }
 
         if copyfileDataOnly(from: source, to: destination) {
@@ -321,6 +335,9 @@ actor FinderBridge {
             let fm = FileManager.default
             if !fm.fileExists(atPath: item.source.path) && fm.fileExists(atPath: toURL.path) {
                 return .renamed(from: item.source, to: toURL)
+            }
+            if !fm.fileExists(atPath: item.source.path) {
+                return .failed(item.source, error: "The item is no longer at \(item.source.path).")
             }
             do {
                 try moveAndRenameSingle(source: item.source, targetFolder: item.targetFolder, newName: item.newName)
@@ -359,7 +376,7 @@ actor FinderBridge {
                 try crossVolumeMove(from: item.source, to: intermediate)
                 moved.append(Moved(originalSource: item.source, intermediate: intermediate, finalName: item.newName))
             } catch {
-                log.error("cross-volume move failed src=\(item.source.path, privacy: .public) dst=\(intermediate.path, privacy: .public) err=\(String(describing: error), privacy: .public)")
+                DebugLog.log("finder-bridge", "cross-volume move failed src=\(item.source.path) dst=\(intermediate.path) err=\(String(describing: error))", level: .error)
                 outcomes.append(.failed(item.source, error: friendlyError(error)))
             }
         }
@@ -401,12 +418,25 @@ actor FinderBridge {
     ///   3. Hand-rolled `read()`/`write()` stream copy + remove — bytes
     ///      and nothing else, the lowest common denominator. Every
     ///      filesystem in existence supports this.
+    ///
+    /// Folders never take steps 2 and 3: both handle a single file only.
+    /// `copyfile` without `COPYFILE_RECURSIVE` turns a folder into an
+    /// *empty* folder and still reports success, so the source removal that
+    /// follows would delete the folder's contents. Folders go through
+    /// `moveFolderByCopying` instead, which checks the copy before
+    /// removing anything.
     private func crossVolumeMove(from source: URL, to destination: URL) throws {
+        try refuseMoveIntoItself(source: source, destination: destination)
         do {
             try FileManager.default.moveItem(at: source, to: destination)
             return
         } catch {
-            log.info("moveItem failed, retrying with copyfile: \(String(describing: error), privacy: .public)")
+            DebugLog.log("finder-bridge", "moveItem failed for \(source.lastPathComponent), trying fallback: \(String(describing: error))", level: .warning)
+        }
+
+        if isDirectory(source) {
+            try moveFolderByCopying(from: source, to: destination)
+            return
         }
 
         if copyfileDataOnly(from: source, to: destination) {
@@ -426,6 +456,78 @@ actor FinderBridge {
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
+    }
+
+    /// Folder fallback for `crossVolumeMove`: full recursive copy, then a
+    /// check that every file arrived with its full size, and only then
+    /// removal of the source. Any failure removes the partial copy and
+    /// leaves the source untouched.
+    private func moveFolderByCopying(from source: URL, to destination: URL) throws {
+        try? FileManager.default.removeItem(at: destination)
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            DebugLog.log("finder-bridge", "folder copy failed for \(source.lastPathComponent): \(String(describing: error))", level: .error)
+            throw folderTransferError("move", source)
+        }
+        guard Self.folderContentsMatch(source, destination) else {
+            try? FileManager.default.removeItem(at: destination)
+            DebugLog.log("finder-bridge", "folder copy of \(source.lastPathComponent) incomplete — source kept", level: .error)
+            throw folderTransferError("move", source)
+        }
+        try FileManager.default.removeItem(at: source)
+    }
+
+    /// Defense in depth for `DropPathRelation`: a destination at or inside
+    /// the source can never be a valid move or copy target.
+    private func refuseMoveIntoItself(source: URL, destination: URL) throws {
+        let relation = DropPathRelation.of(source, droppedOn: destination)
+        guard relation == .unrelated else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL), userInfo: [
+                NSLocalizedDescriptionKey: "Can't move “\(source.lastPathComponent)” into itself."
+            ])
+        }
+    }
+
+    private func folderTransferError(_ verb: String, _ folder: URL) -> NSError {
+        NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
+            NSLocalizedDescriptionKey: "Couldn't \(verb) the folder “\(folder.lastPathComponent)” to this location. Nothing was changed."
+        ])
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// True when every regular file and folder under `source` exists under
+    /// `copy` at the same relative path, with the same byte size for files.
+    /// Extra items in `copy` (e.g. `.DS_Store` written by the server) are
+    /// tolerated; missing or short ones are not.
+    nonisolated static func folderContentsMatch(_ source: URL, _ copy: URL) -> Bool {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: source, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        let sourceRoot = source.standardizedFileURL.path
+        for case let item as URL in enumerator {
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { continue }
+            let itemPath = item.standardizedFileURL.path
+            guard itemPath.hasPrefix(sourceRoot) else { return false }
+            let relative = String(itemPath.dropFirst(sourceRoot.count))
+            let counterpart = copy.appendingPathComponent(relative)
+            var counterpartIsDir: ObjCBool = false
+            guard fm.fileExists(atPath: counterpart.path, isDirectory: &counterpartIsDir) else { return false }
+            if values?.isDirectory == true {
+                guard counterpartIsDir.boolValue else { return false }
+            } else {
+                let copySize = (try? counterpart.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                guard !counterpartIsDir.boolValue, copySize == values?.fileSize else { return false }
+            }
+        }
+        return true
     }
 
     /// Returns `true` on success. Logs (but doesn't throw) on failure so

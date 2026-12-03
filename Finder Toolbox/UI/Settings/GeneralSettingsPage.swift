@@ -108,8 +108,13 @@ struct GeneralSettingsPage: View {
             .joined(separator: ", ")
     }
 
+    // `.notFound` is deliberately not a reason to disable the toggle:
+    // `SMAppService.mainApp` also reports it for an app that simply has
+    // never been registered (or whose Background Task Management record
+    // was dropped), and `register()` is what creates that record. Let the
+    // user try; a real failure lands in `lastError`.
     private var loginItemUnavailable: Bool {
-        BuildConfiguration.isDebug || loginItem.status == .notFound
+        BuildConfiguration.isDebug
     }
 
     private var startupFooter: String? {
@@ -122,9 +127,7 @@ struct GeneralSettingsPage: View {
         switch loginItem.status {
         case .requiresApproval:
             return "Approval needed in System Settings → General → Login Items."
-        case .notFound:
-            return "Move Finder Toolbox into the Applications folder to enable Start at Login."
-        case .enabled, .notRegistered:
+        case .enabled, .notRegistered, .notFound:
             return nil
         @unknown default:
             return nil
